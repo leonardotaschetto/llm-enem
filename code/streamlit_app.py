@@ -3,7 +3,7 @@ import traceback
 import streamlit as st
 from chat_completion_wrapper import (
     OpenAIChatCompletionWrapper,
-    MariTalkChatCompletionWrapper,
+    # MariTalkChatCompletionWrapper,
     LoadingModelError,
     DisabledEndpointError,
     AuthenticationError,
@@ -63,8 +63,8 @@ def set_llm():
             if len(st.session_state["openai_api_key"]) == 0:
                 return
             st.session_state["llm"] = OpenAIChatCompletionWrapper(
-                model=st.session_state["model"], openai_api_key=st.session_state["openai_api_key"]
-            )
+                model=st.session_state["model"], openai_api_key=None
+            )  # st.session_state["openai_api_key"])
             # print("set_llm(): ", st.session_state["model"])
         except AuthenticationError as e:
             st.error(
@@ -75,10 +75,10 @@ def set_llm():
             logger.save()
         else:
             st.session_state["model_changed"] = False
-    elif st.session_state["model"] == "MariTalk":
-        st.session_state["llm"] = MariTalkChatCompletionWrapper()
-        # print("set_llm(): ", st.session_state["model"])
-        st.session_state["model_changed"] = False
+    # elif st.session_state["model"] == "MariTalk":
+    #     st.session_state["llm"] = MariTalkChatCompletionWrapper()
+    #     # print("set_llm(): ", st.session_state["model"])
+    #     st.session_state["model_changed"] = False
     else:
         raise ValueError(f"Model {st.session_state['model']} is not available.")
 

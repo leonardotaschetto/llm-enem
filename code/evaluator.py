@@ -4,9 +4,9 @@ import json
 import fire
 from chat_completion_wrapper import (
     OpenAIChatCompletionWrapper,
-    HFLlama2ChatCompletionWrapper,
-    HFFalconChatCompletionWrapper,
-    MariTalkChatCompletionWrapper,
+    # HFLlama2ChatCompletionWrapper,
+    # HFFalconChatCompletionWrapper,
+    # MariTalkChatCompletionWrapper,
 )
 from tqdm import tqdm
 from pathlib import Path
@@ -35,24 +35,24 @@ def get_llm(model):
     if model.startswith("gpt-3.5-turbo") or model.startswith("gpt-4"):
         assert "OPENAI_API_KEY" in os.environ, "You need to set OPENAI_API_KEY in your environment variable."
         llm = OpenAIChatCompletionWrapper(model=model, log=False)
-    elif model.startswith("LLaMA-2"):
-        llm = HFLlama2ChatCompletionWrapper(
-            endpoint_url=os.environ[f"huggingface_{model.replace('-', '')}_url"],
-            token=os.environ["huggingface_token"],
-            namespace=os.environ["huggingface_namespace"],
-            name=os.environ[f"huggingface_{model.replace('-', '')}_name"],
-            log=False,
-        )
-    elif model.startswith("Falcon"):
-        llm = HFFalconChatCompletionWrapper(
-            endpoint_url=os.environ[f"huggingface_{model.replace('-', '')}_url"],
-            token=os.environ["huggingface_token"],
-            namespace=os.environ["huggingface_namespace"],
-            name=os.environ[f"huggingface_{model.replace('-', '')}_name"],
-            log=False,
-        )
-    elif model == "MariTalk":
-        llm = MariTalkChatCompletionWrapper(log=False)
+    # elif model.startswith("LLaMA-2"):
+    #     llm = HFLlama2ChatCompletionWrapper(
+    #         endpoint_url=os.environ[f"huggingface_{model.replace('-', '')}_url"],
+    #         token=os.environ["huggingface_token"],
+    #         namespace=os.environ["huggingface_namespace"],
+    #         name=os.environ[f"huggingface_{model.replace('-', '')}_name"],
+    #         log=False,
+    #     )
+    # elif model.startswith("Falcon"):
+    #     llm = HFFalconChatCompletionWrapper(
+    #         endpoint_url=os.environ[f"huggingface_{model.replace('-', '')}_url"],
+    #         token=os.environ["huggingface_token"],
+    #         namespace=os.environ["huggingface_namespace"],
+    #         name=os.environ[f"huggingface_{model.replace('-', '')}_name"],
+    #         log=False,
+    #     )
+    # elif model == "MariTalk":
+    #     llm = MariTalkChatCompletionWrapper(log=False)
     else:
         raise ValueError(f"Model {model} is not available.")
 
@@ -93,7 +93,9 @@ def get_formatted_answer(question, answer):
 
 def get_dataset(dataset_name):
     filename = DATASET_TO_FILENAME[dataset_name]
-    with open(os.path.join(Path(__file__).parent.parent.resolve(), "dataset", "enem", filename), "r", encoding="utf-8") as f:
+    with open(
+        os.path.join(Path(__file__).parent.parent.resolve(), "dataset", "enem", filename), "r", encoding="utf-8"
+    ) as f:
         data = json.load(f)
     return format_enem_dataset(data)
 
@@ -198,7 +200,9 @@ def build_results_table(
     html_table += "</table>"
 
     if output_filename is None:
-        output_filename = "_".join(models + [DATASET_TO_FILENAME[dataset_name] for dataset_name in dataset_names]) + ".html"
+        output_filename = (
+            "_".join(models + [DATASET_TO_FILENAME[dataset_name] for dataset_name in dataset_names]) + ".html"
+        )
     with open(os.path.join("..", "reports", output_filename), "w", encoding="utf-8") as f:
         f.write(html_table)
 
