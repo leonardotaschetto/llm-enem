@@ -27,6 +27,12 @@ The `ENEM 2022` dataset is available under the folder `dataset/enem` in a proces
 
 The original Enem exam used to build the `ENEM 2022` dataset can be downloaded [here](https://download.inep.gov.br/enem/provas_e_gabaritos/2022_PV_impresso_D1_CD3.pdf) and [here](https://download.inep.gov.br/enem/provas_e_gabaritos/2022_PV_impresso_D2_CD6.pdf).
 
+### ENEM 2023 and ENEM 2024
+
+The 2023 and 2024 questions come from the [maritaca-ai/enem](https://huggingface.co/datasets/maritaca-ai/enem) dataset on Hugging Face (Apache-2.0), converted to the same format as ENEM 2022 by `dataset/enem/convert_maritaca.py`. Each year has 179 questions (the full 180 minus one annulled question), covering all four areas, in the same three prompt formats: `enem_<year>_0_shot.json`, `enem_<year>_3_shot.json` and `enem_cot_<year>_3_shot.json`. Figure positions are replaced by the dataset's textual figure descriptions, so text-only models can answer figure questions; the original figure URLs are kept in each item's `figures` field for vision models.
+
+Dataset names in the CLI and UI are `"<year> <format>"`, e.g. `"2024 Zero-shot"` or `"2023 Few-shot with Chain-of-Thought"`. The bare format names (`"Zero-shot"`, ...) remain as aliases for ENEM 2022.
+
 
 ## Installation
 

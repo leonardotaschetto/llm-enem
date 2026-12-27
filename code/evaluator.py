@@ -14,16 +14,39 @@ AREA_MAP = {
     "mathematics": "Mathematics",
 }
 
+# Dataset names are "<year> <format>". The bare format names are kept as
+# aliases for ENEM 2022 so old commands and report file names still work.
 DATASET_TO_FILENAME = {
     "Zero-shot": "enem_2022_0_shot.json",
     "Few-shot": "enem_2022_3_shot.json",
     "Few-shot with Chain-of-Thought": "enem_cot_2022_3_shot.json",
+    "2022 Zero-shot": "enem_2022_0_shot.json",
+    "2022 Few-shot": "enem_2022_3_shot.json",
+    "2022 Few-shot with Chain-of-Thought": "enem_cot_2022_3_shot.json",
+    "2023 Zero-shot": "enem_2023_0_shot.json",
+    "2023 Few-shot": "enem_2023_3_shot.json",
+    "2023 Few-shot with Chain-of-Thought": "enem_cot_2023_3_shot.json",
+    "2024 Zero-shot": "enem_2024_0_shot.json",
+    "2024 Few-shot": "enem_2024_3_shot.json",
+    "2024 Few-shot with Chain-of-Thought": "enem_cot_2024_3_shot.json",
 }
+
+# Canonical names shown in the UI (one per year/format, no aliases).
+DATASET_NAMES = [name for name in DATASET_TO_FILENAME if name[0].isdigit()]
 
 DATASET_TO_TITLE = {
     "Zero-shot": "zero-shot",
     "Few-shot": "three-shot",
     "Few-shot with Chain-of-Thought": "three-shot<br>with CoT",
+    **{
+        f"{year} {fmt}": f"{year}<br>{title}"
+        for year in (2022, 2023, 2024)
+        for fmt, title in [
+            ("Zero-shot", "zero-shot"),
+            ("Few-shot", "three-shot"),
+            ("Few-shot with Chain-of-Thought", "three-shot<br>with CoT"),
+        ]
+    },
 }
 
 REPO_ROOT = Path(__file__).parent.parent.resolve()

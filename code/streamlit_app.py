@@ -8,7 +8,7 @@ from chat_completion_wrapper import (
 )
 from prompt_builder import get_prompt
 from logger import logger
-from evaluator import CURRENT_MODELS, get_dataset, get_formatted_answer, get_llm, parse_model
+from evaluator import CURRENT_MODELS, DATASET_NAMES, get_dataset, get_formatted_answer, get_llm, parse_model
 
 LOG_STDOUT = True
 ENABLE_DOWNLOAD_LOG = True
@@ -23,7 +23,7 @@ def get_cached_dataset(dataset_name):
 
 
 def set_dataset():
-    st.session_state["dataset"] = get_cached_dataset(st.session_state["prompt_type"])
+    st.session_state["dataset"] = get_cached_dataset(st.session_state["dataset_name"])
 
 
 def show_dataset():
@@ -34,7 +34,7 @@ def show_dataset():
 
 
 def get_input_source_option():
-    if st.session_state["input_source"] == "Enem 2022":
+    if st.session_state["input_source"] == "Enem":
         question = st.session_state["dataset"][st.session_state["selected_question_area"]][
             st.session_state["selected_question"]
         ]
@@ -80,7 +80,7 @@ def generate():
     st.subheader("Answer")
     st.markdown(answer)
 
-    if st.session_state["input_source"] == "Enem 2022":
+    if st.session_state["input_source"] == "Enem":
         pred, gold = get_formatted_answer(question, answer)
         logger(observation="After processing LLM output", content=pred)
         if pred == gold:
@@ -111,7 +111,7 @@ def main():
     col1, col2 = st.columns(2)
 
     with col2:
-        st.radio("Input source", ("Enem 2022", "Custom"), horizontal=True, key="input_source")
+        st.radio("Input source", ("Enem", "Custom"), horizontal=True, key="input_source")
 
         st.selectbox(
             "Model",
@@ -133,15 +133,24 @@ def main():
         if st.session_state["model_changed"]:
             set_llm()
 
-        st.selectbox(
-            "Prompt Type",
-            ("Zero-shot", "Few-shot", "Few-shot with Chain-of-Thought"),
-            key="prompt_type",
-            help="The few-shot approach considers three shots.",
-            on_change=set_dataset,
-        )
+        if st.session_state["input_source"] == "Enem":
+            st.selectbox(
+                "Dataset",
+                DATASET_NAMES,
+                index=DATASET_NAMES.index("2024 Zero-shot"),
+                key="dataset_name",
+                help="Exam year and prompt format. The few-shot approach considers three shots.",
+                on_change=set_dataset,
+            )
+        else:
+            st.selectbox(
+                "Prompt Type",
+                ("Zero-shot", "Few-shot", "Few-shot with Chain-of-Thought"),
+                key="prompt_type",
+                help="The few-shot approach considers three shots.",
+            )
 
-        if st.session_state["input_source"] == "Enem 2022":
+        if st.session_state["input_source"] == "Enem":
             if st.session_state["dataset"] == None:
                 set_dataset()
 
@@ -188,10 +197,10 @@ def main():
                     )
 
     with col1:
-        if st.session_state["input_source"] == "Enem 2022":
+        if st.session_state["input_source"] == "Enem":
             st.header(
-                "Enem 2022",
-                help="The original Enem exam used to build the ENEM 2022 dataset can be downloaded [here](https://download.inep.gov.br/enem/provas_e_gabaritos/2022_PV_impresso_D1_CD3.pdf) and [here](https://download.inep.gov.br/enem/provas_e_gabaritos/2022_PV_impresso_D2_CD6.pdf).",
+                f"Enem {st.session_state.get('dataset_name', '2024 Zero-shot')}",
+                help="ENEM 2022 questions come from the original dataset; 2023/2024 come from maritaca-ai/enem on Hugging Face, with figure descriptions inlined for text-only models.",
             )
             show_dataset()
         else:
