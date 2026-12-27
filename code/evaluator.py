@@ -35,6 +35,8 @@ REPORTS_DIR = REPO_ROOT / "reports"
 # gpt-6.3-astra the flagship for the hardest tasks.
 # Maritaca AI: S5 is the current flagship (successor of MariTalk/Sabiá)
 # and S5-nano its compact, open-weights version.
+# DeepSeek: deepseek-flash (V4.1 Flash) and deepseek-v4-pro; the old
+# deepseek-chat / deepseek-reasoner names were discontinued in 2026.
 CURRENT_MODELS = [
     "gpt-6-luna",
     "gpt-6.1-terra",
@@ -42,6 +44,8 @@ CURRENT_MODELS = [
     "gpt-6.3-astra",
     "S5",
     "S5-nano",
+    "deepseek-flash",
+    "deepseek-v4-pro",
 ]
 
 # Cheap tier + recommended everyday model, mirroring the original
@@ -53,6 +57,8 @@ DEFAULT_MODELS = ["gpt-6-luna", "gpt-6.2-sol"]
 PROVIDERS = {
     "openai": ("OPENAI_API_KEY", None),
     "maritaca": ("MARITACA_API_KEY", "https://chat.maritaca.ai/api"),
+    # No /v1 suffix: the OpenAI-format endpoint is api.deepseek.com/chat/completions
+    "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com"),
 }
 
 
@@ -60,8 +66,9 @@ def parse_model(model: str) -> tuple[str, str]:
     """Split a model spec into (provider, model_id).
 
     Accepts an explicit ``provider:model`` spec (``openai:gpt-6.2-sol``,
-    ``maritaca:S5``) or a bare model id, routed by name: S5/Sabiá ids go
-    to Maritaca, everything else to OpenAI (or to the OpenAI-compatible
+    ``maritaca:S5``, ``deepseek:deepseek-flash``) or a bare model id,
+    routed by name: S5/Sabiá ids go to Maritaca, deepseek-* ids to
+    DeepSeek, everything else to OpenAI (or to the OpenAI-compatible
     endpoint in ``OPENAI_BASE_URL``). Bare ids are not whitelisted, so
     future model ids work without a code change.
     """
@@ -77,11 +84,15 @@ def parse_model(model: str) -> tuple[str, str]:
 
     if model.lower().startswith(("s5", "sabia")):
         return "maritaca", model
+    if model.lower().startswith("deepseek"):
+        return "deepseek", model
     return "openai", model
 
 
 def _supports_reasoning_effort(provider: str, model_id: str) -> bool:
     model_id = model_id.lower()
+    if provider == "deepseek":
+        return True  # thinking mode is on by default; effort controls it
     if provider == "maritaca":
         return model_id.startswith("s5") or "thinking" in model_id
     # OpenAI reasoning families: GPT-5/GPT-6 and the o-series.
@@ -99,6 +110,14 @@ def get_llm(model, api_key: str | None = None, reasoning_effort: str | None = "m
             f"to evaluate {model}."
         )
 
+    if provider == "deepseek" and reasoning_effort is not None:
+        # DeepSeek accepts none/low/high/max and maps medium/xhigh to
+        # high (minimal to low); translate explicitly so the request
+        # that is sent is the effort that actually runs.
+        reasoning_effort = {"medium": "high", "xhigh": "high", "minimal": "low"}.get(
+            reasoning_effort, reasoning_effort
+        )
+
     return ChatCompletionWrapper(
         model=model_id,
         log=False,
@@ -108,6 +127,8 @@ def get_llm(model, api_key: str | None = None, reasoning_effort: str | None = "m
         # comparable and reproducible; dropped for models that do not
         # accept the parameter.
         reasoning_effort=reasoning_effort if _supports_reasoning_effort(provider, model_id) else None,
+        # DeepSeek kept the legacy field name for the output cap.
+        max_tokens_field="max_tokens" if provider == "deepseek" else "max_completion_tokens",
     )
 
 
@@ -168,7 +189,8 @@ def evaluate(
     Args:
         models (list[str]): List of LLMs, as bare ids or provider:model
             specs. Defaults to "['gpt-6-luna', 'gpt-6.2-sol']". Use e.g.
-            "['S5', 'S5-nano']" for Maritaca AI models.
+            "['S5', 'S5-nano']" for Maritaca AI models or
+            "['deepseek-flash', 'deepseek-v4-pro']" for DeepSeek.
         dataset_names (list[str]): List of dataset names. Defaults to "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']".
         reasoning_effort (str): How much reasoning models think before
             answering ("none", "low", "medium", "high", ... depending on

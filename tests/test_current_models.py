@@ -37,7 +37,9 @@ class FakeClient:
                     message=SimpleNamespace(content=self._content),
                     finish_reason="stop",
                 )
-            ]
+            ],
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+            model="gpt-6-luna",
         )
 
 
@@ -51,9 +53,14 @@ class ParseModelTest(unittest.TestCase):
         self.assertEqual(parse_model("S5-nano"), ("maritaca", "S5-nano"))
         self.assertEqual(parse_model("sabia-4"), ("maritaca", "sabia-4"))
 
+    def test_bare_deepseek_models(self):
+        self.assertEqual(parse_model("deepseek-flash"), ("deepseek", "deepseek-flash"))
+        self.assertEqual(parse_model("deepseek-v4-pro"), ("deepseek", "deepseek-v4-pro"))
+
     def test_explicit_provider(self):
         self.assertEqual(parse_model("maritaca:S5"), ("maritaca", "S5"))
         self.assertEqual(parse_model("openai:gpt-6.3-astra"), ("openai", "gpt-6.3-astra"))
+        self.assertEqual(parse_model("deepseek:deepseek-flash"), ("deepseek", "deepseek-flash"))
 
     def test_unknown_provider(self):
         with self.assertRaises(ValueError):
@@ -81,6 +88,18 @@ class GetLlmTest(unittest.TestCase):
         self.assertEqual(llm.base_url, "https://chat.maritaca.ai/api")
         self.assertEqual(llm.reasoning_effort, "medium")
 
+    def test_deepseek_routing_and_effort_translation(self):
+        with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}):
+            llm = get_llm("deepseek-flash")
+            pro = get_llm("deepseek-v4-pro", reasoning_effort="max")
+        self.assertEqual(llm.model, "deepseek-flash")
+        self.assertEqual(llm.base_url, "https://api.deepseek.com")
+        # DeepSeek has no "medium": it maps to "high" (its default).
+        self.assertEqual(llm.reasoning_effort, "high")
+        self.assertEqual(pro.reasoning_effort, "max")
+        # DeepSeek kept the legacy output-cap field name.
+        self.assertEqual(llm.max_tokens_field, "max_tokens")
+
     def test_reasoning_effort_dropped_for_non_reasoning_model(self):
         with mock.patch.dict(os.environ, {"MARITACA_API_KEY": "test-key"}):
             llm = get_llm("sabia-4")
@@ -101,6 +120,10 @@ class WrapperRequestTest(unittest.TestCase):
         llm.new_session()
         self.assertEqual(llm("Qual é a resposta?"), "Resposta: A.")
 
+        self.assertEqual(llm.last_usage.total_tokens, 15)
+        self.assertEqual(llm.last_finish_reason, "stop")
+        self.assertEqual(llm.last_model, "gpt-6-luna")
+
         (call,) = client.calls
         self.assertEqual(call["model"], "gpt-6.2-sol")
         self.assertEqual(call["reasoning_effort"], "medium")
@@ -111,6 +134,25 @@ class WrapperRequestTest(unittest.TestCase):
         for legacy in ("max_tokens", "temperature", "top_p",
                        "frequency_penalty", "presence_penalty", "request_timeout"):
             self.assertNotIn(legacy, call)
+
+    def test_deepseek_request_parameters(self):
+        client = FakeClient()
+        llm = ChatCompletionWrapper(
+            model="deepseek-flash",
+            log=False,
+            reasoning_effort="high",
+            max_tokens_field="max_tokens",
+            client=client,
+        )
+        llm.new_session()
+        self.assertEqual(llm("Qual é a resposta?"), "Resposta: A.")
+
+        (call,) = client.calls
+        self.assertEqual(call["model"], "deepseek-flash")
+        self.assertEqual(call["reasoning_effort"], "high")
+        self.assertGreaterEqual(call["max_tokens"], 4096)
+        self.assertNotIn("max_completion_tokens", call)
+        self.assertNotIn("temperature", call)
 
     def test_empty_answer_is_a_clear_error(self):
         llm = ChatCompletionWrapper(model="S5", log=False, client=FakeClient(content=None))

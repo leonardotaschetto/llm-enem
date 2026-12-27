@@ -1,8 +1,10 @@
 """Chat-completions wrapper for OpenAI and OpenAI-compatible APIs.
 
 Works with the current OpenAI models (GPT-6 family) and with compatible
-providers such as Maritaca AI (S5 family), which only need a different
-``base_url`` and API key.
+providers such as Maritaca AI (S5 family) and DeepSeek (V4 family),
+which only need a different ``base_url`` and API key. One quirk:
+DeepSeek names the output cap ``max_tokens`` instead of
+``max_completion_tokens`` (see ``max_tokens_field``).
 
 Notes on current reasoning models:
 - ``max_tokens`` was replaced by ``max_completion_tokens``, and the cap
@@ -34,6 +36,7 @@ class OpenAIChatCompletionWrapper:
         base_url: str | None = None,
         reasoning_effort: str | None = None,
         max_completion_tokens: int = 8192,
+        max_tokens_field: str = "max_completion_tokens",
         timeout: float = 120,
         max_retries: int = 5,
         client=None,
@@ -43,7 +46,13 @@ class OpenAIChatCompletionWrapper:
         self.base_url = base_url
         self.reasoning_effort = reasoning_effort
         self.max_completion_tokens = max_completion_tokens
+        self.max_tokens_field = max_tokens_field
         self.messages: list[ChatMessage] = []
+        # Metadata of the most recent completion (token usage, finish
+        # reason, model id actually served), for cost/latency reporting.
+        self.last_usage = None
+        self.last_finish_reason = None
+        self.last_model = None
 
         if client is not None:
             self.client = client
@@ -95,10 +104,10 @@ class OpenAIChatCompletionWrapper:
                     logger(content=msg)
 
     def _generation_params(self, kwargs: dict) -> dict:
-        params = dict(
-            model=self.model,
-            max_completion_tokens=self.max_completion_tokens,
-        )
+        params = {
+            "model": self.model,
+            self.max_tokens_field: self.max_completion_tokens,
+        }
         if self.reasoning_effort is not None:
             params["reasoning_effort"] = self.reasoning_effort
         params.update(kwargs)  # explicit call-site params win
@@ -118,6 +127,9 @@ class OpenAIChatCompletionWrapper:
             raise AuthenticationError from e
 
         choice = completion.choices[0]
+        self.last_usage = getattr(completion, "usage", None)
+        self.last_finish_reason = choice.finish_reason
+        self.last_model = getattr(completion, "model", None)
         result = choice.message.content
         if not result:
             # e.g. the reasoning tokens exhausted max_completion_tokens

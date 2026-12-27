@@ -124,7 +124,7 @@ def main():
 
         provider, _ = parse_model(st.session_state["model"])
         st.text_input(
-            {"openai": "OpenAI API KEY", "maritaca": "Maritaca API KEY"}[provider],
+            {"openai": "OpenAI API KEY", "maritaca": "Maritaca API KEY", "deepseek": "DeepSeek API KEY"}[provider],
             type="password",
             key="api_key",
             on_change=model_changed,

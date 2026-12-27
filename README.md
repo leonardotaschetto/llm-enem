@@ -14,7 +14,7 @@ This repository aims to run LLMs on the [Enem](https://www.gov.br/inep/pt-br/are
 It employs the approach from the paper [Evaluating GPT-3.5 and GPT-4 Models on Brazilian University Admission Exams
 ](https://arxiv.org/abs/2303.17003) with the dataset they have [relased](https://github.com/piresramon/gpt-4-enem/tree/main/data/enem), named `ENEM 2022`.
 
-Originally evaluated models (2023, results below): GPT-3.5, GPT-4, Falcon 7B, LLaMA2 7B, and MariTalk. The code now targets current models (checked 2026-12-27): OpenAI's GPT-6 family (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.3-astra`) and Maritaca AI's S5 family (`S5`, `S5-nano`, successors of MariTalk/Sabiá). Any other model id also works: bare ids are routed by name, or use an explicit `provider:model` spec (`openai:...` / `maritaca:...`).
+Originally evaluated models (2023, results below): GPT-3.5, GPT-4, Falcon 7B, LLaMA2 7B, and MariTalk. The code now targets current models (checked 2026-12-27): OpenAI's GPT-6 family (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.3-astra`) Maritaca AI's S5 family (`S5`, `S5-nano`, successors of MariTalk/Sabiá), and DeepSeek (`deepseek-flash`, `deepseek-v4-pro`). Any other model id also works: bare ids are routed by name, or use an explicit `provider:model` spec (`openai:...` / `maritaca:...` / `deepseek:...`).
 
 The code was written aiming to have few dependencies and facilitate the use of LLMs other than OpenAI-based ones.
 
@@ -113,11 +113,40 @@ python evaluator.py evaluate --models "['S5', 'S5-nano']" --dataset_names "['Zer
 python evaluator.py build_results_table --models "['S5', 'S5-nano']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']" --output_filename "s5_results.html"
 ```
 
+### Evaluate DeepSeek LLMs
+
+DeepSeek's API is also OpenAI-compatible (`https://api.deepseek.com`, no
+`/v1` suffix), so the same code evaluates `deepseek-flash` (V4.1 Flash) and
+`deepseek-v4-pro`. The old `deepseek-chat` / `deepseek-reasoner` names were
+discontinued in 2026. Two provider quirks are handled for you: DeepSeek names
+the output cap `max_tokens` (not `max_completion_tokens`), and its
+`reasoning_effort` scale is `none`/`low`/`high`/`max`, so the default
+`"medium"` is sent as `"high"` (DeepSeek's own default; `"none"` disables
+thinking mode).
+
+#### 1. Set the DeepSeek API key:
+
+Create a key at [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) (prepaid balance required), then:
+
+```bash
+export DEEPSEEK_API_KEY="sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+```
+
+#### 2. Run the evaluation script:
+
+```bash
+python evaluator.py evaluate --models "['deepseek-flash', 'deepseek-v4-pro']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']"
+```
+
+```bash
+python evaluator.py build_results_table --models "['deepseek-flash', 'deepseek-v4-pro']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']" --output_filename "deepseek_results.html"
+```
+
 ### Streamlit Demo
 
 ![Streamlit Demo](images/streamlit.png)
 
-The streamlit demo is available for the current OpenAI (GPT-6) and Maritaca AI (S5) models; paste the corresponding API key in the UI (keys are never stored in the code).
+The streamlit demo is available for the current OpenAI (GPT-6), Maritaca AI (S5) and DeepSeek models; paste the corresponding API key in the UI (keys are never stored in the code).
 
 ```powershell
 streamlit run streamlit_app.py
