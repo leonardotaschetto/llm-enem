@@ -1,7 +1,9 @@
 streamlit
-openai
-huggingface_hub
-pydantic
+# >=1.0 is required: the pre-1.0 SDK (openai.ChatCompletion.create,
+# openai.error.*) cannot talk to current models. Maritaca AI is reached
+# through its OpenAI-compatible API, so no provider-specific SDK is
+# needed anymore (the old maritalk / huggingface_hub deps were dropped).
+openai>=1.0
+jinja2
 tqdm
 fire
-maritalk

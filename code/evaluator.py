@@ -2,12 +2,7 @@ import os
 import re
 import json
 import fire
-from chat_completion_wrapper import (
-    OpenAIChatCompletionWrapper,
-    # HFLlama2ChatCompletionWrapper,
-    # HFFalconChatCompletionWrapper,
-    # MariTalkChatCompletionWrapper,
-)
+from chat_completion_wrapper import ChatCompletionWrapper
 from tqdm import tqdm
 from pathlib import Path
 
@@ -30,33 +25,98 @@ DATASET_TO_TITLE = {
     "Few-shot with Chain-of-Thought": "three-shot<br>with CoT",
 }
 
+REPO_ROOT = Path(__file__).parent.parent.resolve()
+REPORTS_DIR = REPO_ROOT / "reports"
 
-def get_llm(model):
-    if model.startswith("gpt-3.5-turbo") or model.startswith("gpt-4"):
-        assert "OPENAI_API_KEY" in os.environ, "You need to set OPENAI_API_KEY in your environment variable."
-        llm = OpenAIChatCompletionWrapper(model=model, log=False)
-    # elif model.startswith("LLaMA-2"):
-    #     llm = HFLlama2ChatCompletionWrapper(
-    #         endpoint_url=os.environ[f"huggingface_{model.replace('-', '')}_url"],
-    #         token=os.environ["huggingface_token"],
-    #         namespace=os.environ["huggingface_namespace"],
-    #         name=os.environ[f"huggingface_{model.replace('-', '')}_name"],
-    #         log=False,
-    #     )
-    # elif model.startswith("Falcon"):
-    #     llm = HFFalconChatCompletionWrapper(
-    #         endpoint_url=os.environ[f"huggingface_{model.replace('-', '')}_url"],
-    #         token=os.environ["huggingface_token"],
-    #         namespace=os.environ["huggingface_namespace"],
-    #         name=os.environ[f"huggingface_{model.replace('-', '')}_name"],
-    #         log=False,
-    #     )
-    # elif model == "MariTalk":
-    #     llm = MariTalkChatCompletionWrapper(log=False)
-    else:
-        raise ValueError(f"Model {model} is not available.")
+# Current models (checked 2026-12-27). The old defaults
+# (gpt-3.5-turbo-0613 / gpt-4-0613, and MariTalk) are long retired.
+# OpenAI: gpt-6-luna is the efficient/cheap tier, gpt-6.1-terra the
+# mid tier, gpt-6.2-sol the recommended everyday model and
+# gpt-6.3-astra the flagship for the hardest tasks.
+# Maritaca AI: S5 is the current flagship (successor of MariTalk/Sabiá)
+# and S5-nano its compact, open-weights version.
+CURRENT_MODELS = [
+    "gpt-6-luna",
+    "gpt-6.1-terra",
+    "gpt-6.2-sol",
+    "gpt-6.3-astra",
+    "S5",
+    "S5-nano",
+]
 
-    return llm
+# Cheap tier + recommended everyday model, mirroring the original
+# gpt-3.5-turbo / gpt-4 pairing.
+DEFAULT_MODELS = ["gpt-6-luna", "gpt-6.2-sol"]
+
+# provider -> (API-key environment variable, base URL or None for the
+# SDK default, which also honours OPENAI_BASE_URL)
+PROVIDERS = {
+    "openai": ("OPENAI_API_KEY", None),
+    "maritaca": ("MARITACA_API_KEY", "https://chat.maritaca.ai/api"),
+}
+
+
+def parse_model(model: str) -> tuple[str, str]:
+    """Split a model spec into (provider, model_id).
+
+    Accepts an explicit ``provider:model`` spec (``openai:gpt-6.2-sol``,
+    ``maritaca:S5``) or a bare model id, routed by name: S5/Sabiá ids go
+    to Maritaca, everything else to OpenAI (or to the OpenAI-compatible
+    endpoint in ``OPENAI_BASE_URL``). Bare ids are not whitelisted, so
+    future model ids work without a code change.
+    """
+    if ":" in model:
+        provider, model_id = model.split(":", 1)
+        provider = provider.lower()
+        if provider not in PROVIDERS:
+            raise ValueError(
+                f"Unknown provider {provider!r} in {model!r}. "
+                f"Available providers: {', '.join(PROVIDERS)}."
+            )
+        return provider, model_id
+
+    if model.lower().startswith(("s5", "sabia")):
+        return "maritaca", model
+    return "openai", model
+
+
+def _supports_reasoning_effort(provider: str, model_id: str) -> bool:
+    model_id = model_id.lower()
+    if provider == "maritaca":
+        return model_id.startswith("s5") or "thinking" in model_id
+    # OpenAI reasoning families: GPT-5/GPT-6 and the o-series.
+    return re.match(r"(gpt-[56]|o[134])([-.]|$)", model_id) is not None
+
+
+def get_llm(model, api_key: str | None = None, reasoning_effort: str | None = "medium"):
+    provider, model_id = parse_model(model)
+    env_var, base_url = PROVIDERS[provider]
+
+    key = api_key or os.environ.get(env_var)
+    if not key:
+        raise ValueError(
+            f"You need to set {env_var} in your environment variable "
+            f"to evaluate {model}."
+        )
+
+    return ChatCompletionWrapper(
+        model=model_id,
+        log=False,
+        api_key=key,
+        base_url=base_url,
+        # Explicit (instead of each provider's default) so runs are
+        # comparable and reproducible; dropped for models that do not
+        # accept the parameter.
+        reasoning_effort=reasoning_effort if _supports_reasoning_effort(provider, model_id) else None,
+    )
+
+
+def report_filename(model: str, dataset_name: str) -> str:
+    # Model specs may contain characters that are invalid in file names
+    # on some systems (e.g. "openai:gpt-6.2-sol"); old report names are
+    # unchanged by this sanitisation.
+    safe_model = re.sub(r"[^A-Za-z0-9._-]+", "-", model)
+    return f"{safe_model}_{DATASET_TO_FILENAME[dataset_name]}"
 
 
 def format_enem_dataset(dataset: list[dict]) -> dict:
@@ -93,26 +153,33 @@ def get_formatted_answer(question, answer):
 
 def get_dataset(dataset_name):
     filename = DATASET_TO_FILENAME[dataset_name]
-    with open(
-        os.path.join(Path(__file__).parent.parent.resolve(), "dataset", "enem", filename), "r", encoding="utf-8"
-    ) as f:
+    with open(REPO_ROOT / "dataset" / "enem" / filename, "r", encoding="utf-8") as f:
         data = json.load(f)
     return format_enem_dataset(data)
 
 
 def evaluate(
-    models: list[str] = ["gpt-3.5-turbo-0613", "gpt-4-0613"],
+    models: list[str] = DEFAULT_MODELS,
     dataset_names: list[str] = ["Zero-shot", "Few-shot", "Few-shot with Chain-of-Thought"],
+    reasoning_effort: str | None = "medium",
 ):
     """Evaluates LLMs on Enem
 
     Args:
-        models (list[str]): List of LLMs. Defaults to "['gpt-3.5-turbo-0613', 'gpt-4-0613']".
+        models (list[str]): List of LLMs, as bare ids or provider:model
+            specs. Defaults to "['gpt-6-luna', 'gpt-6.2-sol']". Use e.g.
+            "['S5', 'S5-nano']" for Maritaca AI models.
         dataset_names (list[str]): List of dataset names. Defaults to "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']".
+        reasoning_effort (str): How much reasoning models think before
+            answering ("none", "low", "medium", "high", ... depending on
+            the provider). Defaults to "medium" for every model so runs
+            stay comparable; note it is not part of the report file name,
+            so changing it overwrites previous reports for the same model.
     """
+    REPORTS_DIR.mkdir(exist_ok=True)
     # getting anwers
     for model in tqdm(models, desc="Evaluating all"):
-        llm = get_llm(model)
+        llm = get_llm(model, reasoning_effort=reasoning_effort)
         for dataset_name in tqdm(dataset_names, desc=f"Evaluating model {model}", leave=False):
             dataset = get_dataset(dataset_name)
             report = []
@@ -131,22 +198,19 @@ def evaluate(
                             area=question["area"],
                         )
                     )
-                    # break  # only to test, remove after testing
-            with open(
-                os.path.join("..", "reports", f"{model}_{DATASET_TO_FILENAME[dataset_name]}"), "w", encoding="utf-8"
-            ) as f:
+            with open(REPORTS_DIR / report_filename(model, dataset_name), "w", encoding="utf-8") as f:
                 json.dump(report, f, indent=4, ensure_ascii=False)
 
 
 def build_results_table(
     output_filename: str = None,
-    models: list[str] = ["gpt-3.5-turbo-0613", "gpt-4-0613"],
+    models: list[str] = DEFAULT_MODELS,
     dataset_names: list[str] = ["Zero-shot", "Few-shot", "Few-shot with Chain-of-Thought"],
 ):
     """Build the results table from the evaluation reports
 
     Args:
-        models (list[str]): List of LLMs. Defaults to "['gpt-3.5-turbo-0613', 'gpt-4-0613']".
+        models (list[str]): List of LLMs. Defaults to "['gpt-6-luna', 'gpt-6.2-sol']".
         dataset_names (list[str]): List of dataset names. Defaults to "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']".
     """
     # getting acc
@@ -159,9 +223,7 @@ def build_results_table(
                 "count": {v: 0 for v in list(AREA_MAP.values()) + ["Total"]},
             }
 
-            with open(
-                os.path.join("..", "reports", f"{model}_{DATASET_TO_FILENAME[dataset_name]}"), "r", encoding="utf-8"
-            ) as f:
+            with open(REPORTS_DIR / report_filename(model, dataset_name), "r", encoding="utf-8") as f:
                 report = json.load(f)
 
             for item in report:
@@ -201,9 +263,14 @@ def build_results_table(
 
     if output_filename is None:
         output_filename = (
-            "_".join(models + [DATASET_TO_FILENAME[dataset_name] for dataset_name in dataset_names]) + ".html"
+            "_".join(
+                [re.sub(r"[^A-Za-z0-9._-]+", "-", model) for model in models]
+                + [DATASET_TO_FILENAME[dataset_name] for dataset_name in dataset_names]
+            )
+            + ".html"
         )
-    with open(os.path.join("..", "reports", output_filename), "w", encoding="utf-8") as f:
+    REPORTS_DIR.mkdir(exist_ok=True)
+    with open(REPORTS_DIR / output_filename, "w", encoding="utf-8") as f:
         f.write(html_table)
 
 
@@ -214,7 +281,3 @@ if __name__ == "__main__":
             "build_results_table": build_results_table,
         }
     )
-    # models = ["gpt-3.5-turbo-0613", "gpt-4-0613", "Falcon-7B", "LLaMA-2-7B", "MariTalk"]
-    # dataset_names = ["Zero-shot", "Few-shot", "Few-shot with Chain-of-Thought"]
-    # evaluate(models, dataset_names)
-    # build_results_table(models, dataset_names)

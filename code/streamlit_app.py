@@ -2,15 +2,13 @@ import os
 import traceback
 import streamlit as st
 from chat_completion_wrapper import (
-    OpenAIChatCompletionWrapper,
-    # MariTalkChatCompletionWrapper,
     LoadingModelError,
     DisabledEndpointError,
     AuthenticationError,
 )
 from prompt_builder import get_prompt
 from logger import logger
-from evaluator import get_dataset, get_formatted_answer
+from evaluator import CURRENT_MODELS, get_dataset, get_formatted_answer, get_llm, parse_model
 
 LOG_STDOUT = True
 ENABLE_DOWNLOAD_LOG = True
@@ -58,29 +56,17 @@ def get_input_source_option():
 
 
 def set_llm():
-    if st.session_state["model"] in ["gpt-3.5-turbo", "gpt-4"]:
-        try:
-            if len(st.session_state["openai_api_key"]) == 0:
-                return
-            st.session_state["llm"] = OpenAIChatCompletionWrapper(
-                model=st.session_state["model"], openai_api_key=None
-            )  # st.session_state["openai_api_key"])
-            # print("set_llm(): ", st.session_state["model"])
-        except AuthenticationError as e:
-            st.error(
-                "Incorrect API key provided. You can find your API key at https://platform.openai.com/account/api-keys.",
-                icon="🚫",
-            )
-            logger(observation="ERROR", content=traceback.format_exc())
-            logger.save()
-        else:
-            st.session_state["model_changed"] = False
-    # elif st.session_state["model"] == "MariTalk":
-    #     st.session_state["llm"] = MariTalkChatCompletionWrapper()
-    #     # print("set_llm(): ", st.session_state["model"])
-    #     st.session_state["model_changed"] = False
+    api_key = st.session_state.get("api_key", "")
+    if len(api_key) == 0:
+        return
+    try:
+        st.session_state["llm"] = get_llm(st.session_state["model"], api_key=api_key)
+    except (AuthenticationError, ValueError):
+        st.error("Incorrect API key provided.", icon="🚫")
+        logger(observation="ERROR", content=traceback.format_exc())
+        logger.save()
     else:
-        raise ValueError(f"Model {st.session_state['model']} is not available.")
+        st.session_state["model_changed"] = False
 
 
 def generate():
@@ -129,20 +115,20 @@ def main():
 
         st.selectbox(
             "Model",
-            ["gpt-3.5-turbo", "gpt-4", "MariTalk"],
+            CURRENT_MODELS,
             index=0,
             key="model",
             help="Choose the LLM to use to answer the questions.",
             on_change=model_changed,
         )
 
-        if st.session_state["model"].startswith("gpt"):
-            st.text_input(
-                "OpenAI API KEY",
-                type="password",
-                key="openai_api_key",
-                on_change=model_changed,
-            )
+        provider, _ = parse_model(st.session_state["model"])
+        st.text_input(
+            {"openai": "OpenAI API KEY", "maritaca": "Maritaca API KEY"}[provider],
+            type="password",
+            key="api_key",
+            on_change=model_changed,
+        )
 
         if st.session_state["model_changed"]:
             set_llm()
@@ -176,6 +162,9 @@ def main():
         if st.button("Answer", disabled=st.session_state["model_changed"]):
             try:
                 generate()
+            except AuthenticationError:
+                st.error("Incorrect API key provided.", icon="🚫")
+                logger(observation="ERROR", content=traceback.format_exc())
             except LoadingModelError:
                 st.warning(
                     "The selected model is loading, please wait a moment (~10 min) and try again.",

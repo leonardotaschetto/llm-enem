@@ -1,46 +1,79 @@
+"""Chat-completions wrapper for OpenAI and OpenAI-compatible APIs.
+
+Works with the current OpenAI models (GPT-6 family) and with compatible
+providers such as Maritaca AI (S5 family), which only need a different
+``base_url`` and API key.
+
+Notes on current reasoning models:
+- ``max_tokens`` was replaced by ``max_completion_tokens``, and the cap
+  covers reasoning tokens as well as the visible answer, so it needs to
+  be considerably larger than the old 1024.
+- ``temperature``/``top_p``/penalties are not accepted (only the default
+  sampling is), so they are not sent by default. Use ``reasoning_effort``
+  to control how much the model thinks instead of ``temperature=0``.
+"""
+
+import dataclasses
 import os
-import openai
 from typing import Callable
-import random
-import time
+
+import openai
+from openai import OpenAI
+
 from chat_completion_wrapper import ChatMessage, AuthenticationError
 from logger import logger
-import dataclasses
 
 
 class OpenAIChatCompletionWrapper:
-    def __init__(self, model: str, log: bool = True, openai_api_key: str | None = None) -> None:
-        if openai_api_key is None:
-            assert "OPENAI_API_KEY" in os.environ
-        else:
-            # assert "OPENAI_API_KEY" not in os.environ
-            openai.api_key = openai_api_key
-        self.check_api_key()
-
+    def __init__(
+        self,
+        model: str,
+        log: bool = True,
+        openai_api_key: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        reasoning_effort: str | None = None,
+        max_completion_tokens: int = 8192,
+        timeout: float = 120,
+        max_retries: int = 5,
+        client=None,
+    ) -> None:
+        self.model = model
         self.log = log
+        self.base_url = base_url
+        self.reasoning_effort = reasoning_effort
+        self.max_completion_tokens = max_completion_tokens
+        self.messages: list[ChatMessage] = []
 
-        # generation parameter
-        self._default_generation_params = dict(
-            model=model,
-            temperature=0,
-            max_tokens=1024,
-            top_p=1,
-            frequency_penalty=0,
-            presence_penalty=0,
-        )
-
-        self.openai_errors: tuple = (
-            openai.error.Timeout,
-            openai.error.APIError,
-            openai.error.APIConnectionError,
-            openai.error.RateLimitError,
-            openai.error.ServiceUnavailableError,
-        )
+        if client is not None:
+            self.client = client
+        else:
+            key = api_key or openai_api_key or os.environ.get("OPENAI_API_KEY")
+            if not key:
+                raise AuthenticationError(
+                    "No API key provided. Set the provider's API key "
+                    "environment variable (e.g. OPENAI_API_KEY or "
+                    "MARITACA_API_KEY) or pass api_key explicitly."
+                )
+            # The SDK retries rate-limit/connection/server errors with
+            # exponential backoff, replacing the old hand-rolled loop.
+            self.client = OpenAI(
+                api_key=key,
+                base_url=base_url,
+                timeout=timeout,
+                max_retries=max_retries,
+            )
 
     def check_api_key(self):
+        """Validate the key against the provider (OpenAI only).
+
+        Not called automatically: some OpenAI-compatible providers do not
+        expose a models endpoint, and an invalid key surfaces as an
+        AuthenticationError on the first completion anyway.
+        """
         try:
-            openai.Model.list()
-        except openai.error.AuthenticationError as e:
+            self.client.models.list()
+        except openai.AuthenticationError as e:
             raise AuthenticationError from e
 
     def new_session(self, system_content: str | None = None, messages: list[ChatMessage] | None = None):
@@ -61,67 +94,40 @@ class OpenAIChatCompletionWrapper:
                 for msg in self.messages:
                     logger(content=msg)
 
-    def _kwargs_to_generation_params(self, kwargs: dict) -> dict:
-        params = dict(self._default_generation_params, **kwargs)  # overwriting default parameters
+    def _generation_params(self, kwargs: dict) -> dict:
+        params = dict(
+            model=self.model,
+            max_completion_tokens=self.max_completion_tokens,
+        )
+        if self.reasoning_effort is not None:
+            params["reasoning_effort"] = self.reasoning_effort
+        params.update(kwargs)  # explicit call-site params win
         return params
-
-    def _completions_with_backoff(
-        self,
-        params: dict = {},
-        initial_delay: float = 1,
-        exponential_base: float = 2,
-        jitter: bool = True,
-        max_retries: int = 10,
-    ) -> dict:
-        # from: https://github.com/openai/openai-cookbook/blob/main/examples/How_to_handle_rate_limits.ipynb
-
-        # Initialize variables
-        num_retries = 0
-        delay = initial_delay
-
-        # Loop until a successful response or max_retries is hit or an exception is raised
-        while True:
-            try:
-                return openai.ChatCompletion.create(
-                    messages=[dataclasses.asdict(msg) for msg in self.messages],
-                    **params,
-                    request_timeout=60,
-                )
-
-            # Retry on specified errors
-            except self.openai_errors as e:
-                if self.log:
-                    logger(observation="Error", content=str(e))
-                    logger.save()
-
-                # Increment retries
-                num_retries += 1
-
-                # Check if max retries has been reached
-                if num_retries > max_retries:
-                    raise Exception(f"Maximum number of retries ({max_retries}) exceeded.")
-
-                # Increment the delay
-                delay *= exponential_base * (1 + jitter * random.random())
-
-                # Sleep for the delay
-                if self.log:
-                    logger(observation="Info", content=f"Waiting {delay} before another attempt.")
-                    logger.save()
-                time.sleep(delay)
-
-            # Raise exceptions for any errors not specified
-            except Exception as e:
-                raise e
 
     def __call__(self, message: str, post_process: Callable[[str], str] | None = None, **kwargs) -> str:
         self.messages.append(ChatMessage(role="user", content=message))
         if self.log:
             logger(content=self.messages[-1])
 
-        params = self._kwargs_to_generation_params(kwargs)
-        completion = self._completions_with_backoff(params=params)
-        result = completion.choices[0].message.content
+        try:
+            completion = self.client.chat.completions.create(
+                messages=[dataclasses.asdict(msg) for msg in self.messages],
+                **self._generation_params(kwargs),
+            )
+        except openai.AuthenticationError as e:
+            raise AuthenticationError from e
+
+        choice = completion.choices[0]
+        result = choice.message.content
+        if not result:
+            # e.g. the reasoning tokens exhausted max_completion_tokens
+            # before any visible answer was produced.
+            raise RuntimeError(
+                f"Model {self.model} returned an empty answer "
+                f"(finish_reason={choice.finish_reason!r}). "
+                "Try increasing max_completion_tokens or lowering "
+                "reasoning_effort."
+            )
         result = result.strip()
 
         if post_process is not None:
@@ -137,3 +143,8 @@ class OpenAIChatCompletionWrapper:
             logger(content=self.messages[-1])
 
         return result
+
+
+# The wrapper is provider-agnostic (any OpenAI-compatible API); the old
+# name is kept for backwards compatibility.
+ChatCompletionWrapper = OpenAIChatCompletionWrapper

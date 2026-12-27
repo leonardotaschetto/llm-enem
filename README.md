@@ -14,7 +14,7 @@ This repository aims to run LLMs on the [Enem](https://www.gov.br/inep/pt-br/are
 It employs the approach from the paper [Evaluating GPT-3.5 and GPT-4 Models on Brazilian University Admission Exams
 ](https://arxiv.org/abs/2303.17003) with the dataset they have [relased](https://github.com/piresramon/gpt-4-enem/tree/main/data/enem), named `ENEM 2022`.
 
-Evaluated models: GPT-3.5, GPT-4, Falcon 7B, LLaMA2 7B, and MariTalk.
+Originally evaluated models (2023, results below): GPT-3.5, GPT-4, Falcon 7B, LLaMA2 7B, and MariTalk. The code now targets current models (checked 2026-12-27): OpenAI's GPT-6 family (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.3-astra`) and Maritaca AI's S5 family (`S5`, `S5-nano`, successors of MariTalk/Sabiá). Any other model id also works: bare ids are routed by name, or use an explicit `provider:model` spec (`openai:...` / `maritaca:...`).
 
 The code was written aiming to have few dependencies and facilitate the use of LLMs other than OpenAI-based ones.
 
@@ -30,8 +30,8 @@ The original Enem exam used to build the `ENEM 2022` dataset can be downloaded [
 
 ## Installation
 
-Note: 
-> This project was developed using `Windows 11` with `python 3.10.9`.
+Note:
+> Originally developed using `Windows 11` with `python 3.10.9`; the current code requires Python 3.10+ and the `openai>=1.0` SDK (the pre-1.0 SDK cannot talk to current models).
 
 
 Clone this repository, create a new environment (recommended) and install the dependencies:
@@ -41,6 +41,21 @@ pip install -r requirements.txt
 ```
 
 ## Usage
+
+Run the commands below from the `code` folder. Reports are written to the
+`reports` folder at the repository root (beware, this will overwrite the
+current files for the same model).
+
+Current models are reasoning models: they think before answering, so
+`temperature=0` is no longer accepted. Instead, every evaluation sends an
+explicit `reasoning_effort` (default `"medium"` for all models, so runs stay
+comparable) and a `max_completion_tokens` cap that also covers the reasoning
+tokens. Change it with `--reasoning_effort`, e.g. `"low"` for a cheaper/faster
+run or `"high"`/`"xhigh"` for maximum effort (accepted values vary by
+provider). Note the effort is not part of the report file name, so re-running
+a model with a different effort overwrites its previous reports.
+
+For the dataset, the options are: `Zero-shot`, `Few-shot`, and `Few-shot with Chain-of-Thought`, which evaluates the dataset files `enem_2022_0_shot.json`, `enem_2022_3_shot.json`, and `enem_cot_2022_3_shot.json`, respectively.
 
 ### Evaluate OpenAI LLMs
 
@@ -59,94 +74,58 @@ export OPENAI_API_KEY="sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
 #### 2. Run the evaluation script:
 
-You can run with any model starting with `gpt-3.5-turbo` and `gpt-4`. 
-The results reported in this repository are the [`gpt-3.5-turbo-0613`](https://platform.openai.com/docs/models/gpt-3-5) and [`gpt-4-0613`](https://platform.openai.com/docs/models/gpt-4) versions.
+The default models are `gpt-6-luna` (efficient/cheap tier) and `gpt-6.2-sol`
+(the recommended everyday model), mirroring the original
+`gpt-3.5-turbo`/`gpt-4` pairing. `gpt-6.1-terra` (mid tier) and
+`gpt-6.3-astra` (flagship) are also available, as is any other OpenAI model
+id. Setting `OPENAI_BASE_URL` points the same code at any OpenAI-compatible
+endpoint.
 
-For the dataset, the options are: `Zero-shot`, `Few-shot`, and `Few-shot with Chain-of-Thought`, which evaluates the dataset files `enem_2022_0_shot.json`, `enem_2022_3_shot.json`, and `enem_cot_2022_3_shot.json`, respectively.
-
-```powershell
-python evaluator.py evaluate --models "['gpt-3.5-turbo-0613', 'gpt-4-0613']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']"
+```bash
+python evaluator.py evaluate --models "['gpt-6-luna', 'gpt-6.2-sol']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']"
 ```
 
-The results will be placed in the `reports` folder (beware, this will overwrite the current files).
 To produce the `results.html` file with a summary table as in the [results section](#results), run:
 
-```powershell
-python evaluator.py build_results_table --models "['gpt-3.5-turbo-0613', 'gpt-4-0613']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']" --output_filename "gpt_results.html"
+```bash
+python evaluator.py build_results_table --models "['gpt-6-luna', 'gpt-6.2-sol']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']" --output_filename "gpt_results.html"
 ```
 
-### Evaluate MariTalk
+### Evaluate Maritaca AI LLMs (S5)
 
-[MariTalk](https://github.com/maritaca-ai/maritalk-api) is currently free. Thus, my `API key` was explicitly written in the code.
+Maritaca AI's API is OpenAI-compatible, so the same code evaluates the S5
+family (successors of MariTalk/Sabiá) with a different key and endpoint,
+selected automatically from the model name.
 
-#### 1. Run the evaluation script:
+#### 1. Set the Maritaca API key:
 
-```powershell
-python evaluator.py evaluate --models "['MariTalk']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']"
+```bash
+export MARITACA_API_KEY="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 ```
 
-```powershell
-python evaluator.py build_results_table --models "['MariTalk']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']" --output_filename "maritalk_results.html"
+#### 2. Run the evaluation script:
+
+```bash
+python evaluator.py evaluate --models "['S5', 'S5-nano']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']"
 ```
 
-### Evaluate LLMs hosted on Hugging Face via Inference Endpoints
-
-#### 1. Create a Hugging Face Inference Endpoint
-
-Select a LLM from the Hugging Face [model hub](https://huggingface.co/models?pipeline_tag=text-generation&sort=trending).
-
-This repository was tested with the following models:
-
-- [tiiuae/falcon-7b-instruct](https://huggingface.co/tiiuae/falcon-7b-instruct)
-- [tiiuae/falcon-40b-instruct](https://huggingface.co/tiiuae/falcon-40b-instruct)
-- [meta-llama/Llama-2-7b-chat-hf](https://huggingface.co/meta-llama/Llama-2-7b-chat-hf)
-- [meta-llama/Llama-2-70b-chat-hf](https://huggingface.co/meta-llama/Llama-2-70b-chat-hf)
-
-Create an endpoint at the [Hugging Face Inference Endpoint platform](https://huggingface.co/docs/inference-endpoints/guides/create_endpoint).
-
-#### 2. Set the environment parameters:
-
-Visit the [endpoint UI](https://ui.endpoints.huggingface.co/) to retrieve your token, name and url, and add to your environment variable:
-
-```powershell
-$Env:huggingface_token="hf_xxxxxxxxxxxxxxxxxx"
-```
-
-```powershell
-$Env:huggingface_namespace="xxxxxxxxxxxxxxxxxx"
-```
-
-Using the `Falcon-7B` model as example, set the following environment variables using the following pattern:
-
-```powershell
-$Env:huggingface_Falcon7B_name="xxxxxxxxxxxxxxxxxx"
-```
-
-```powershell
-$Env:huggingface_Falcon7B_url="https://xxxxxxxxxxxxxxxxxx.endpoints.huggingface.cloud"
-```
-
-#### 3. Run the evaluation script:
-
-```powershell
-python evaluator.py evaluate --models "['Falcon-7B', 'LLaMA-2-7B']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']"
-```
-
-```powershell
-python evaluator.py build_results_table --models "['Falcon-7B', 'LLaMA-2-7B']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']" --output_filename "falcon_llama_results.html"
+```bash
+python evaluator.py build_results_table --models "['S5', 'S5-nano']" --dataset_names "['Zero-shot', 'Few-shot', 'Few-shot with Chain-of-Thought']" --output_filename "s5_results.html"
 ```
 
 ### Streamlit Demo
 
 ![Streamlit Demo](images/streamlit.png)
 
-The streamlit demo is available for MariTalk and the OpenAI models.
+The streamlit demo is available for the current OpenAI (GPT-6) and Maritaca AI (S5) models; paste the corresponding API key in the UI (keys are never stored in the code).
 
 ```powershell
 streamlit run streamlit_app.py
 ```
 
 ## Results
+
+> The tables below are the historical 2023 results with the models of the time (`gpt-3.5-turbo-0613`, `gpt-4-0613`, MariTalk, Falcon-7B, LLaMA-2-7B). Current models have not been evaluated yet; run the commands above to produce new reports.
 
 ### GPT-3.5 and GPT-4 Models
 
@@ -278,7 +257,7 @@ Also, if you use this code or the results published in this repository in your r
 @misc{arruda2023,
   author = {Vinicius Arruda},
   title = {Solving the Enem exam with LLMs},
-  year = {2013},
+  year = {2023},
   publisher = {GitHub},
   journal = {GitHub repository},
   howpublished = {\url{https://github.com/viniciusarruda/llm-enem}},
