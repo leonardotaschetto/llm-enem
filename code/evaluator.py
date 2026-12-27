@@ -2,6 +2,7 @@ import os
 import re
 import json
 import fire
+import time
 from chat_completion_wrapper import ChatCompletionWrapper
 from tqdm import tqdm
 from pathlib import Path
@@ -179,10 +180,73 @@ def get_dataset(dataset_name):
     return format_enem_dataset(data)
 
 
+def _write_json_atomic(path: Path, payload) -> None:
+    """Write JSON via a temp file + rename, so a crash mid-write cannot
+    leave a truncated report/checkpoint behind."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=4, ensure_ascii=False)
+    tmp.replace(path)
+
+
+def _checkpoint_path(model: str, dataset_name: str) -> Path:
+    return REPORTS_DIR / (report_filename(model, dataset_name) + ".checkpoint.json")
+
+
+def _load_checkpoint(model: str, dataset_name: str, reasoning_effort):
+    """Return {question_id: report_item} from a previous interrupted run.
+
+    The checkpoint records the model, dataset and reasoning_effort it was
+    produced with; resuming with different settings is an error rather
+    than silently mixing answers from two configurations (the effort is
+    not part of the report file name). Delete the checkpoint file to
+    start that model/dataset from scratch.
+    """
+    path = _checkpoint_path(model, dataset_name)
+    if not path.exists():
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        checkpoint = json.load(f)
+    expected = {
+        "model": model,
+        "dataset_name": dataset_name,
+        "reasoning_effort": reasoning_effort,
+    }
+    actual = {key: checkpoint.get(key) for key in expected}
+    if actual != expected:
+        raise ValueError(
+            f"Checkpoint {path} was produced with {actual}, not {expected}. "
+            "Delete it to start from scratch, or re-run with the original settings."
+        )
+    return {item["id"]: item for item in checkpoint.get("report", [])}
+
+
+def _save_checkpoint(model: str, dataset_name: str, reasoning_effort, report: list) -> None:
+    _write_json_atomic(
+        _checkpoint_path(model, dataset_name),
+        {
+            "model": model,
+            "dataset_name": dataset_name,
+            "reasoning_effort": reasoning_effort,
+            "report": report,
+        },
+    )
+
+
+def _usage_dict(llm):
+    usage = getattr(llm, "last_usage", None)
+    if usage is None:
+        return None
+    if hasattr(usage, "model_dump"):
+        return usage.model_dump()
+    return usage if isinstance(usage, dict) else str(usage)
+
+
 def evaluate(
     models: list[str] = DEFAULT_MODELS,
     dataset_names: list[str] = ["Zero-shot", "Few-shot", "Few-shot with Chain-of-Thought"],
     reasoning_effort: str | None = "medium",
+    resume: bool = True,
 ):
     """Evaluates LLMs on Enem
 
@@ -197,6 +261,13 @@ def evaluate(
             the provider). Defaults to "medium" for every model so runs
             stay comparable; note it is not part of the report file name,
             so changing it overwrites previous reports for the same model.
+        resume (bool): Reuse answers already paid for in an interrupted
+            run. After every question the partial report is checkpointed
+            next to the final report (``<report>.checkpoint.json``); a
+            re-run with the same model/dataset/effort skips those
+            questions instead of paying for them again. The checkpoint
+            is removed once the dataset finishes. Pass ``--resume=False``
+            to ignore and discard any checkpoint.
     """
     REPORTS_DIR.mkdir(exist_ok=True)
     # getting anwers
@@ -204,12 +275,20 @@ def evaluate(
         llm = get_llm(model, reasoning_effort=reasoning_effort)
         for dataset_name in tqdm(dataset_names, desc=f"Evaluating model {model}", leave=False):
             dataset = get_dataset(dataset_name)
+            done = _load_checkpoint(model, dataset_name, reasoning_effort) if resume else {}
+            if done:
+                print(f"Resuming {model} / {dataset_name}: {len(done)} answers already checkpointed.")
             report = []
             for area, questions_by_area in dataset.items():
                 for question in tqdm(questions_by_area.values(), desc=f"Evaluating area {area}", leave=False):
                     assert area == AREA_MAP[question["area"]]
+                    if question["id"] in done:
+                        report.append(done[question["id"]])
+                        continue
                     llm.new_session()
+                    start = time.time()
                     answer = llm(question["prompt"])
+                    elapsed_s = round(time.time() - start, 2)
                     pred, gold = get_formatted_answer(question, answer)
                     report.append(
                         dict(
@@ -218,10 +297,20 @@ def evaluate(
                             pred=pred,
                             gold=gold,
                             area=question["area"],
+                            # Provenance/cost accounting for this answer;
+                            # build_results_table ignores the extra keys.
+                            model_served=getattr(llm, "last_model", None),
+                            finish_reason=getattr(llm, "last_finish_reason", None),
+                            elapsed_s=elapsed_s,
+                            usage=_usage_dict(llm),
                         )
                     )
-            with open(REPORTS_DIR / report_filename(model, dataset_name), "w", encoding="utf-8") as f:
-                json.dump(report, f, indent=4, ensure_ascii=False)
+                    # Checkpoint after every paid answer: a crash, a
+                    # timeout or Ctrl-C loses at most the question in
+                    # flight, not the whole 118-question dataset.
+                    _save_checkpoint(model, dataset_name, reasoning_effort, report)
+            _write_json_atomic(REPORTS_DIR / report_filename(model, dataset_name), report)
+            _checkpoint_path(model, dataset_name).unlink(missing_ok=True)
 
 
 def build_results_table(

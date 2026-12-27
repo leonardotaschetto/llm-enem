@@ -46,6 +46,13 @@ Run the commands below from the `code` folder. Reports are written to the
 `reports` folder at the repository root (beware, this will overwrite the
 current files for the same model).
 
+Runs are checkpointed after every question
+(`reports/<report>.checkpoint.json`): if a run is interrupted, re-running
+the same command resumes where it stopped instead of paying again for
+answers already obtained. Pass `--resume=False` to start from scratch.
+Each report item also records token usage, finish reason, the model
+actually served and elapsed time, so a run's cost can be audited.
+
 Current models are reasoning models: they think before answering, so
 `temperature=0` is no longer accepted. Instead, every evaluation sends an
 explicit `reasoning_effort` (default `"medium"` for all models, so runs stay
